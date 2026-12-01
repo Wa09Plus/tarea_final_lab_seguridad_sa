@@ -53,7 +53,7 @@ jobs:
         run: |
           set -o pipefail
           mkdir -p ci_reports
-          semgrep --test --config seguridad/semgrep_rules.yml seguridad/semgrep_test_casos.py | tee ci_reports/semgrep_rule_test.txt
+          semgrep --test --config seguridad/semgrep_rules.yml seguridad/semgrep_rules.py | tee ci_reports/semgrep_rule_test.txt
       - name: Ejecutar Semgrep sobre app_final_sa (BLOQUEO en severidad ERROR)
         run: |
           echo "[BLOQUEO] Criterio 2: Hallazgo SAST que supera el umbral definido (ERROR)."

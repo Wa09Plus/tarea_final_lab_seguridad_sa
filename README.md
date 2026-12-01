@@ -1,85 +1,122 @@
-# InternalDesk API — Laboratorio de Seguridad de Aplicaciones
+# InternalDesk API — Seguridad en Aplicaciones (`tarea_final_lab_seguridad_sa`)
 
-**Universidad Mariano Gálvez de Guatemala — Maestría en Ingeniería en Sistemas y Seguridad de Aplicaciones**  
-**Autor:** Josué David Cacao Sánchez
+Laboratorio de auditoría, remediación y automatización DevSecOps sobre **InternalDesk API** (`app_final_sa`), una API REST desarrollada en **Python 3.12** con **FastAPI**, **SQLite** y **PyJWT** para gestión interna de tickets de soporte en entorno controlado.
 
-API REST desarrollada en **Python (FastAPI + SQLite)** para la gestión interna de tickets de soporte, implementada como laboratorio controlado de ingeniería de seguridad de aplicaciones (**AppSec / DevSecOps**). Incluye una línea base vulnerable (`Commit A: 01d0bba`) y su versión remediada con controles automatizados en CI/CD (`Commit B: f4db39f`).
+> [!NOTE]
+> Todas las cuentas, contraseñas y datos sembrados en `app_final_sa/database.py` son ficticios y de uso exclusivo en laboratorio local aislado.
 
 ---
 
 ## Estructura del Repositorio
 
-```text
-tarea_final_lab_seguridad_sa/
-├── .github/workflows/
-│   └── security-pipeline.yml      # Pipeline CI/CD en GitHub Actions (Gates de bloqueo y escaneos)
-├── app_final_sa/                  # Código fuente activo de la API (FastAPI, Auth JWT, SQLite)
-├── app_vulnerable_ref/            # Copia aislada de referencia del estado vulnerable inicial
-├── tests/
-│   └── test_security.py           # Suite de pruebas automatizadas funcionales y de seguridad
-├── seguridad/
-│   ├── semgrep_rules.yml          # Regla SAST personalizada contra SQL Injection (CWE-89)
-│   └── semgrep_rules.py           # Casos de prueba unitarios para validar la regla de Semgrep
-├── politica/
-│   ├── security.rego              # Política OPA/Rego de configuración de despliegue
-│   ├── deploy_config.json         # Configuración activa evaluada por el pipeline
-│   ├── input_allow.json           # Caso de prueba permitido
-│   └── input_deny.json            # Caso de prueba denegado
-├── infra/
-│   ├── insegura/main.tf           # Terraform AWS Security Group sin endurecer
-│   └── segura/main.tf             # Terraform AWS Security Group endurecido
-├── evidencia/
-│   ├── antes/                     # Reportes, logs y capturas del Commit A (bloqueado)
-│   └── despues/                   # Reportes, diffs, logs y capturas del Commit B (aprobado)
-├── Dockerfile                     # Imagen endurecida con usuario no-root (appuser)
-├── .dockerignore                  # Exclusión de archivos locales y entorno virtual
-├── requirements.txt               # Dependencias principales
-├── requirements-lock.txt          # Dependencias exactas congeladas
-└── pytest.ini                     # Configuración de pytest
-```
+- `app_final_sa/` — Aplicación FastAPI (`main.py`, `auth.py`, `database.py`).
+- `tests/` — Suite automatizada de seguridad (`test_security.py`, 7 pruebas en `pytest`).
+- `seguridad/` — Regla personalizada SAST en Semgrep (`semgrep_rules.yml`) y casos de prueba (`semgrep_rules.py`).
+- `politica/` — Política Rego para OPA (`security.rego`) y entradas de prueba (`input_allow.json`, `input_deny.json`, `deploy_config.json`).
+- `infra/` — Definiciones IaC en Terraform para comparación (`infra/insegura/main.tf` e `infra/segura/main.tf`).
+- `.github/workflows/security-pipeline.yml` — Pipeline DevSecOps en GitHub Actions (6 jobs: `security-tests`, `sast-semgrep`, `sca-and-sbom`, `policy-opa`, `container-trivy`, `dast-zap`).
+- `Dockerfile` y `.dockerignore` — Empaquetado de contenedor con usuario no privilegiado (`appuser`).
+- `requirements.txt` y `requirements-lock.txt` — Dependencias directas y entorno congelado (24 paquetes).
+- `evidencia/` — Reportes y capturas reproducibles de las ejecuciones **antes** (`01d0bba`) y **después** (`f4db39f`).
 
 ---
 
 ## Instalación y Ejecución Local
 
-### 1. Preparar entorno e instalar dependencias
-```powershell
+### 1. Crear entorno virtual e instalar dependencias congeladas
 
+```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
+pip install --upgrade pip
 pip install -r requirements-lock.txt
-
 ```
 
-### 2. Ejecutar pruebas automatizadas
+*(En Linux/macOS: `source .venv/bin/activate`.)*
+
+### 2. Levantar la API localmente
+
+```powershell
+uvicorn app_final_sa.main:app --host 127.0.0.1 --port 8000
+```
+
+- Documentación interactiva: `http://127.0.0.1:8000/docs`
+- Healthcheck: `GET http://127.0.0.1:8000/health`
+
+Cuentas ficticias sembradas automáticamente en `internaldesk.db` (`app_final_sa/database.py`):
+
+| Usuario | Contraseña | Rol |
+|---|---|---|
+| `Sofia` | `SofiaPass2026?` | `user` |
+| `Steve` | `StevePass2026?` | `user` |
+| `admin` | `AdminPass2026?` | `admin` |
+
+---
+
+## Reproducción de Controles de Seguridad
+
+### 1. Pruebas automatizadas de seguridad (`pytest`)
+
 ```powershell
 pytest -v
 ```
 
-### 3. Levantar la API en local
-```powershell
-uvicorn app_final_sa.main:app --host 127.0.0.1 --port 8000
+Ejecuta los 7 casos de `tests/test_security.py` contra una base SQLite temporal aislada (`INTERNALDESK_DB`): acceso legítimo a recurso propio, denegación BOLA/IDOR (`403`), rechazo de JWT ausente/inválido (`401`), validación de entrada (`422`), restricción de rol en `/admin/audit-summary`, búsqueda legítima y bloqueo de SQL Injection.
+
+### 2. Análisis estático SAST (`Semgrep`)
+
+```bash
+# Validar regla personalizada (# ruleid vs # ok)
+semgrep --test --config seguridad/semgrep_rules.yml seguridad/semgrep_rules.py
+
+# Escanear la aplicación (bloquea en severidad ERROR)
+semgrep scan --config seguridad/semgrep_rules.yml --config p/python --metrics=off --severity ERROR --error app_final_sa
 ```
-* Documentación interactiva: `[http://127.0.0.1:8000/docs](http://127.0.0.1:8000/docs)`
-* Healthcheck: `[http://127.0.0.1:8000/health](http://127.0.0.1:8000/health)`
 
-### 4. Comandos de verificación de seguridad (opcional en local)
-```powershell
-# SAST (Semgrep)
-semgrep --test seguridad
-semgrep scan --config seguridad/semgrep_rules.yml --metrics=off app_final_sa
+### 3. SCA y generación de SBOM (`pip-audit` y `cyclonedx-py`)
 
-# SCA y SBOM
-pip-audit -r requirements-lock.txt
-cyclonedx-py requirements requirements-lock.txt --of JSON -o sbom.json
+```bash
+pip install pip-audit cyclonedx-bom
+pip-audit -r requirements-lock.txt --format json --output pip_audit_ci.json
+cyclonedx-py requirements requirements-lock.txt --of JSON -o sbom_ci.json
+```
 
-# IaC (Checkov)
+### 4. Política como código (`OPA / Rego`)
+
+```bash
+# Casos demostrativos (permitido vs denegado)
+opa eval -d politica/security.rego -i politica/input_allow.json "data.internaldesk.security.deny"
+opa eval -d politica/security.rego -i politica/input_deny.json "data.internaldesk.security.deny"
+
+# Evaluación bloqueante de configuración activa
+opa eval --fail-defined -d politica/security.rego -i politica/deploy_config.json "data.internaldesk.security.deny[_]"
+```
+
+### 5. Infraestructura como código (`Checkov`)
+
+```bash
 checkov -d infra/insegura --framework terraform
 checkov -d infra/segura --framework terraform
 ```
 
+### 6. Contenedorización y escaneo de imagen (`Docker` + `Trivy`)
+
+```bash
+docker build -t internaldesk-api:lab .
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:latest image --severity CRITICAL,HIGH,MEDIUM,LOW --exit-code 0 internaldesk-api:lab
+```
+
+### 7. Pruebas dinámicas pasivas (`OWASP ZAP Baseline`)
+
+Con la API levantada en `http://127.0.0.1:8000`:
+
+```bash
+docker run --rm --network host -v "$(pwd)/zap_out:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable zap-baseline.py -t http://127.0.0.1:8000/docs -r zap_report.html -J zap_report.json -w zap_report.md -I
+```
+
 ---
 
-## Alcance y Uso Ético
+## Trazabilidad de Commits de Referencia
 
-Este proyecto y sus escenarios vulnerables fueron construidos exclusivamente con fines académicos en un entorno de laboratorio local y controlado. No debe desplegarse en producción ni utilizarse contra sistemas de terceros sin autorización explícita.
+- **`01d0bba`** — Versión inicial con defectos controlados (BOLA/IDOR, SQLi, `deploy_config.json` inseguro); bloqueada por Gates 1, 2 y 3 en GitHub Actions (`evidencia/antes/`).
+- **`f4db39f`** — Remediación de BOLA/IDOR (`row["owner_id"] != current_user["id"]`), parametrización SQL con escape de comodines `LIKE` (`ESCAPE '\'`) y endurecimiento de `politica/deploy_config.json`; 6/6 jobs aprobados en CI (`evidencia/despues/`).
